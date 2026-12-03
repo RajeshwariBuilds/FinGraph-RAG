@@ -6,7 +6,18 @@ cross-encoder, and produces a short audit memo whose figures are checked against
 It also includes a separate experiment: a LoRA-fine-tuned Llama-3.1-8B that converts table rows
 to JSON.
 
-All numbers in this README were measured by me on small, hand-built test sets (see Limitations).
+All numbers in this README were measured by me on small, hand-built test sets (see Known limitations).
+
+## How it works (one example)
+
+Question: "How did Apple's gross margin and R&D spending change from FY2022 to FY2023?"
+
+1. Search the 10-K table rows (by meaning and by exact words) and combine the two rankings.
+2. Rerank the candidates with a cross-encoder.
+3. Grade the result; if relevance is low, search deeper (max 2 retries).
+4. Extract net sales, gross margin and R&D from the table rows; compute margin % and growth in code.
+5. Check that each figure appears on the cited page.
+6. Return a short memo: gross margin 43.31% -> 44.13% (+82 bps), R&D +14.0%.
 
 ## Pipeline
 
@@ -66,7 +77,24 @@ grounded: True
 ```
 
 These match the 10-K (169,148 / 383,285 and 170,782 / 394,328 for margin; 29,915 vs 26,251 for R&D).
-The API returns this memo in about one second on a Colab GPU.
+
+## Streaming API example
+
+Events from `/api/v1/audit/stream` (one per graph node), from a real run in Colab
+(about one second on a GPU; page lists shortened here):
+
+```
+data: {"step": "START", "msg": "Query received"}
+data: {"step": "RETRIEVE", "t": 0.1, "pages": [26, 31, 76, 38, 44]}
+data: {"step": "GRADE_DOCS", "t": 0.1, "relevance_score": 0.002}
+data: {"step": "FALLBACK", "t": 0.1, "new_pool": 35}
+...
+data: {"step": "EXTRACT", "t": 1.1, "missing": []}
+data: {"step": "SYNTHESIZE", "t": 1.1, "grounded": true}
+data: {"step": "DONE", "grounded": true, "result": "FINANCIAL AUDIT MEMORANDUM ...", "seconds": 1.1}
+```
+
+The low relevance score and the fallback steps are the known grader limitation described below.
 
 ## Known limitations
 
@@ -102,11 +130,22 @@ The API returns this memo in about one second on a Colab GPU.
 - `src/retrieval/hybrid.py` - hybrid retriever with RRF and reranking
 - `src/agents/graph.py` - LangGraph agent (grade, fallback, extract, critic)
 - `src/api/main.py` - FastAPI streaming endpoint
-- `notebooks/` - Colab notebooks used to build, evaluate and train
+- `fingraph_rag_clean.ipynb` - full pipeline, evaluation and streaming API (run on Colab)
+- `fingraph_reranker_training.ipynb`, `fingraph_slm_training.ipynb` - reranker and LoRA training
+- `fingraph_rag.ipynb` - earlier working notebook (retrieval experiments), kept for history
 
 ## Run
 
-The pipeline runs on Google Colab (free tier). Open the notebooks in `notebooks/`.
+The pipeline runs on Google Colab (free tier). It does not run on my local laptop because
+PyTorch is blocked there.
+
+1. Open `fingraph_rag_clean.ipynb` in Colab.
+2. Run the cells in order (do not use "Run all").
+
+Note: the notebooks currently read pre-built chunks (`children.json`, `parents.json`) from my
+Google Drive, so they will not run for others as-is. A self-contained version that builds
+everything from the PDF is planned.
+
 Data: Apple FY2023 Form 10-K from SEC EDGAR (not included).
 
 ## Roadmap
@@ -117,5 +156,6 @@ Data: Apple FY2023 Form 10-K from SEC EDGAR (not included).
 - [x] LangGraph agent with grading, retry cap, extraction and critic
 - [x] LoRA fine-tune of Llama-3.1-8B for table to JSON
 - [x] Streaming API (Colab only)
+- [ ] Self-contained demo notebook (builds the index from the PDF) with a simple Gradio interface
 - [ ] Better relevance grader for long questions
 - [ ] Deployment (Docker) and more filings
